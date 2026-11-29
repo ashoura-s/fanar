@@ -172,6 +172,46 @@ async function setup(dev) {
   statusC = await svc.getCharacteristic(STATUS);
 }
 
+// ربط حدث الانقطاع مرة واحدة + إعادة المحاولة تلقائيًا
+let retryT = null, tries = 0;
+function bind(dev) {
+  if (dev._bound) return;
+  dev._bound = true;
+  dev.addEventListener('gattserverdisconnected', () => {
+    enable(false); setConn(false);
+    setStatus('انقطع الاتصال، جارٍ إعادة المحاولة...');
+    scheduleRetry();
+  });
+}
+function scheduleRetry() {
+  clearTimeout(retryT);
+  if (!device || document.hidden) return;
+  retryT = setTimeout(autoConnect, Math.min(2000 + tries * 1500, 10000));
+  tries++;
+}
+async function openDevice() {
+  try {
+    await setup(device);
+    enable(true); setConn(true); setStatus('متصل', 'ok'); tries = 0;
+    return true;
+  } catch (e) { return false; }
+}
+
+// اتصال تلقائي بالجهاز الذي سبق إقرانه (دون نافذة الاختيار)
+async function autoConnect() {
+  if (busy || (device && device.gatt.connected)) return;
+  try {
+    if (!device && navigator.bluetooth && navigator.bluetooth.getDevices) {
+      const list = await navigator.bluetooth.getDevices();
+      device = list.find(d => d.name && d.name.startsWith('Fanar')) || null;
+      if (device) bind(device);
+    }
+  } catch (e) {}
+  if (!device) return;           // لا جهاز معروف: ينتظر ضغطة «اتصال» مرة واحدة
+  setStatus('جارٍ الاتصال...');
+  if (!(await openDevice())) { setStatus('الجهاز بعيد أو مطفأ، سأعيد المحاولة...'); scheduleRetry(); }
+}
+
 async function connect() {
   if (!navigator.bluetooth) { setStatus('المتصفح لا يدعم البلوتوث. استعمل Chrome على أندرويد','err'); return; }
   try {
@@ -180,12 +220,10 @@ async function connect() {
       device = await navigator.bluetooth.requestDevice({
         filters: [{ namePrefix: 'Fanar' }], optionalServices: [SVC]
       });
-      device.addEventListener('gattserverdisconnected', () => {
-        enable(false); setConn(false); setStatus('انقطع الاتصال. اضغط «اتصال»');
-      });
     }
+    bind(device);
     await setup(device);
-    enable(true); setConn(true); setStatus('متصل', 'ok');
+    enable(true); setConn(true); setStatus('متصل', 'ok'); tries = 0;
   } catch (e) {
     enable(false); setConn(false);
     setStatus(e.name === 'NotFoundError' ? 'لم يُختر جهاز' : 'فشل الاتصال: ' + e.message, 'err');
@@ -216,6 +254,10 @@ async function send(cmd, label) {
   if (device && device.gatt.connected) enable(true);
 }
 btns.forEach(b => b.onclick = () => send(b.dataset.cmd, b.dataset.label));
+
+// عند فتح التطبيق أو العودة إليه
+autoConnect();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { tries = 0; autoConnect(); } });
 
 // تثبيت التطبيق (PWA)
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
