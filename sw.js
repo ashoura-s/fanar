@@ -1,8 +1,11 @@
-const CACHE = 'fanar-v2';
-const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const CACHE = 'fanar-v3';
+const FILES = ['./', './index.html', './manifest.webmanifest'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
+  // تخزين كل ملف على حدة: غياب ملف لا يُفشل التثبيت
+  e.waitUntil(
+    caches.open(CACHE).then(c => Promise.all(FILES.map(f => c.add(f).catch(() => {}))))
+  );
   self.skipWaiting();
 });
 
